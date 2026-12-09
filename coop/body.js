@@ -139,6 +139,12 @@ function findFenceEnd(text,pos,fence,limit=text.length) {
 // Quoted values, fenced examples and JS comments are opaque to each variable-block scanner.
 function variableTokenEnd(text, pos, limit) {
     const ch=text[pos];
+    // Bare web URLs in prose are one token, including any // or /* in their path.
+    if((ch==='h' || ch==='H') && !/[\w+.-]/.test(text[pos-1] || '')) {
+        const url=/https?:\/\/[^\s<>"'`]+/iy;
+        url.lastIndex=pos;
+        if(url.test(text)) return Math.min(url.lastIndex,limit);
+    }
     if(ch==='/') {
         if(text[pos+1]==='/') {
             let i=pos+2;

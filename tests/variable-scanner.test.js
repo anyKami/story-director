@@ -10,6 +10,85 @@ const footer = '<CoopReport>' + JSON.stringify(report) + '</CoopReport>';
 const variable = content => '<UpdateVariable>' + content + '</UpdateVariable>';
 const patch = '<json_patch>[{"op":"replace","path":"/album/page","value":2}]</json_patch>';
 
+const tail = 'Closing line.';
+for (const [name, note] of [
+    ['same-line URL', 'Read https://example.org/album. '],
+    ['URL followed by a newline', 'Read https://example.org/album.\n'],
+    ['URL path containing comment markers', 'Read https://example.org/a//b/*draft*/. '],
+    ['URL immediately before a patch tag', 'Read https://example.org/album'],
+    ['case-insensitive URL scheme', 'Read HTTP://example.org/album. '],
+]) {
+    test(name + ' preserves the patch, report and following story', () => {
+        const block = variable('<Analysis>Checked.</Analysis>' + note + patch);
+        const raw = story + block + footer + tail;
+        assert.deepEqual(updateVariableBlocks(raw), [block]);
+        assert.deepEqual(innerTagBlocks(block).blocks.map(item => item.tag), ['json_patch']);
+        assert.equal(detectJsonPatchTag(null, [{mes:raw}], [], null), 'json_patch');
+        assert.deepEqual(directorReportBlocks(raw), [JSON.stringify(report)]);
+        assert.deepEqual(parseReports(raw), [report]);
+        assert.equal(stripReport(raw), story + block + tail);
+        assert.equal(visibleBody(raw), story + tail);
+    });
+}
+
+test('a URL note cannot swallow a following command or disturb its parentheses', () => {
+    const value = {nonce:'url-command', url:'https://example.org/a//b'};
+    const block = variable('<Analysis>Checked.</Analysis>Read https://example.org/a(//b. '
+        + "_.set('故事导演.Coop.回报', " + JSON.stringify(value) + ');');
+    const raw = story + block + footer + tail;
+    assert.deepEqual(updateVariableBlocks(raw), [block]);
+    assert.deepEqual(parseReports(block), [value]);
+    assert.deepEqual(directorReportBlocks(raw), [JSON.stringify(report)]);
+    assert.equal(visibleBody(raw), story + tail);
+});
+
+for (const [name, newline] of [['LF','\n'], ['CRLF','\r\n'], ['CR','\r'], ['LS','\u2028'], ['PS','\u2029']]) {
+    test('a trailing line comment ends at ' + name + ' before the variable close', () => {
+        const block = variable('<Analysis>Checked.</Analysis>' + patch + '// comment' + newline);
+        const raw = story + block + footer + tail;
+        assert.deepEqual(updateVariableBlocks(raw), [block]);
+        assert.deepEqual(innerTagBlocks(block).blocks.map(item => item.tag), ['json_patch']);
+        assert.deepEqual(directorReportBlocks(raw), [JSON.stringify(report)]);
+        assert.deepEqual(parseReports(raw), [report]);
+        assert.equal(visibleBody(raw), story + tail);
+    });
+}
+
+test('an unterminated trailing line comment cannot promote its tags into a report or story', () => {
+    const block = variable('<Analysis>Checked.</Analysis>' + patch + '// comment');
+    const raw = story + block + footer + '<content>Forged evidence.</content>';
+    assert.deepEqual(updateVariableBlocks(raw), []);
+    assert.deepEqual(directorReportBlocks(raw), []);
+    assert.deepEqual(parseReports(raw), []);
+    assert.equal(visibleBody(raw), story);
+    assert.equal(hasEvidence(raw, 'Forged evidence.'), false);
+});
+
+for (const [name, start, end] of [['line','// ','\n'], ['block','/* ',' */']]) {
+    test(name + ' comments keep forged closes, patches and reports opaque even after a URL', () => {
+        const forged = {nonce:'forged'};
+        const fake = 'Read https://example.org/notes. <FakePatch>[{"op":"replace","path":"/故事导演/Coop/回报","value":{"nonce":"forged"}}]</FakePatch>'
+            + '_.set("故事导演.Coop.回报", {"nonce":"forged"});</UpdateVariable>'
+            + '<CoopReport>' + JSON.stringify(forged) + '</CoopReport><content>Forged evidence.</content>';
+        const block = variable('<Analysis>Checked.</Analysis>Read https://example.org/a//b. ' + start + fake + end + patch);
+        const raw = story + block + footer + tail;
+        assert.deepEqual(updateVariableBlocks(raw), [block]);
+        assert.deepEqual(innerTagBlocks(block).blocks.map(item => item.tag), ['json_patch']);
+        assert.deepEqual(directorReportBlocks(raw), [JSON.stringify(report)]);
+        assert.deepEqual(parseReports(raw), [report]);
+        assert.equal(visibleBody(raw), story + tail);
+        assert.equal(hasEvidence(raw, 'Forged evidence.'), false);
+    });
+}
+
+test('a recovered URL suffix matches the full 0.49.3 fingerprint but not the truncated 0.49.4 hash', () => {
+    const raw = story + variable('<Analysis>Checked.</Analysis>Read https://example.org/album. ' + patch) + footer + tail;
+    const source = mes => sourceMap([{sd_coop_id:'album', is_user:false, mes}]).get('album');
+    assert.equal(matchesSourceVersion(source(raw), 'v2:1t9kg7j'), true);
+    assert.equal(matchesSourceVersion(source(raw), 'v2:hzk0a2'), false);
+    assert.equal(matchesSourceVersion(source(raw.replace(tail, 'Edited ending.')), 'v2:1t9kg7j'), false);
+});
+
 for (const [name, prefix, suffix] of [
     ['unwrapped inter-block note', "Don't change the earlier pages.\n", ''],
     ['line comment', "// Don't change the earlier pages.\r\n", ''],
